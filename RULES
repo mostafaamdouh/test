@@ -1,0 +1,153 @@
+# RULES (project briefing for any agent)
+
+This file is the single-source briefing for understanding this repo quickly without opening every file.
+
+---
+
+## Goal
+
+Build a clinic web app with:
+
+- **Patient experience**: chat with AI assistant, upload an image for “diagnosis”, book appointments, see appointments.
+- **Doctor experience**: review diagnoses, manage appointments, view patient history.
+
+The system is split into:
+
+- **Frontend (React/Vite)**: UI + API calls
+- **Backend (Supabase hosted)**: Postgres + Storage + Edge Functions (HTTP API)
+- **LLM agent (Python)**: your real conversational brain, running locally for now
+- **Tool backend (Python, fake)**: provides booking slots + reservation APIs the LLM agent calls as tools
+
+Computer vision model integration exists as stubs/placeholders and will be connected later.
+
+---
+
+## Folder map (what is what)
+
+- `project/frontend/`
+  - Vite + React app
+  - Calls:
+    - Supabase Edge Functions for app backend features
+    - Local Python agent for the AI Assistant chat (during local development)
+
+- `project/backend/supabase/`
+  - `migrations/`: SQL schema + RLS policies + seed data
+  - `functions/`: Deno/Edge Functions (chat, image-analysis, appointments, doctor)
+
+- `agent/`
+  - Python LangGraph/LangChain agent implementation
+  - Uses tool functions defined in `agent/tools.py`
+  - Exposed as an HTTP API by `agent/server.py` (created for local integration)
+
+- `fake_backend.py`
+  - FastAPI app with endpoints that simulate booking and patient history
+  - This is what the agent tools call at `http://localhost:8000`
+
+- `main.py`
+  - Simple CLI loop for testing the agent from terminal (not used by the frontend)
+
+---
+
+## Runtime architecture (local dev)
+
+### Services and ports
+
+- **Frontend**: Vite dev server (default `5173`, may shift)
+- **Tool backend**: `fake_backend.py` on `127.0.0.1:8000`
+- **Agent API**: `agent/server.py` on `127.0.0.1:9000`
+- **Supabase**: hosted project (Edge Functions + DB + Storage)
+
+### Request flow: AI Assistant chat
+
+1. UI sends chat message
+2. Frontend calls:
+   - `VITE_LLM_AGENT_URL` (local dev) → `http://127.0.0.1:9000/chat`
+3. Agent generates response with LangGraph
+4. Agent may call tools:
+   - `check_available_slots`, `reserve_slot`, `release_slot`, `get_patient_history`
+5. Tools call the tool backend:
+   - `http://127.0.0.1:8000/...`
+6. Response returns to UI
+
+### Request flow: app backend features
+
+Frontend calls Supabase Edge Functions:
+
+- `.../functions/v1/appointments/...`
+- `.../functions/v1/doctor/...`
+- `.../functions/v1/image-analysis`
+
+Auth used is anon-key based headers from the frontend env.
+
+---
+
+## Environment variables (must know)
+
+### Frontend (`project/frontend/.env`)
+
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+- `VITE_LLM_AGENT_URL`
+  - When set, frontend chat calls the Python agent directly (local dev).
+  - When not set, frontend chat calls the Supabase `chat` Edge Function.
+
+### Python agent (repo root `.env`)
+
+At least one must be present:
+
+- `GROQ_API_KEY`
+- `OPENROUTER_API_KEY`
+
+---
+
+## Supabase backend details
+
+### Database
+
+Migration file creates:
+
+- `appointment_slots`
+- `appointments`
+- `diagnoses`
+- `chat_messages`
+
+RLS is enabled and policies are permissive for anon/authenticated reads/inserts, with service-role policies for privileged updates.
+
+### Storage
+
+Bucket:
+
+- `diagnosis-images` (public) used by `image-analysis` to upload and return a public URL.
+
+### Edge Functions
+
+- `appointments`: slots listing, booking, cancellation, patient appointments
+- `doctor`: appointment list/update, diagnoses list/confirm/correct, patient history aggregation
+- `image-analysis`: uploads to storage; calls CV model if configured (placeholder otherwise); inserts `diagnoses` row
+- `chat`: stores chat messages; calls external agent if configured, otherwise placeholder
+
+Important: hosted Edge Functions cannot call your local machine. So:
+
+- For local development, the frontend calls the Python agent directly using `VITE_LLM_AGENT_URL`.
+- For production, you’d host the agent somewhere reachable and set the Edge Function secret `LLM_AGENT_URL`.
+
+---
+
+## Non-goals / placeholders (current state)
+
+- **Computer vision model** is not connected yet.
+  - Integration points exist via env vars in Edge Functions:
+    - `CV_MODEL_URL` (predict)
+    - `CV_LEARN_URL` (online learning)
+
+---
+
+## Rules of engagement for changes
+
+- Keep the split:
+  - UI in `project/frontend`
+  - Supabase backend in `project/backend/supabase`
+  - Agent in `agent/`
+- Do not hardcode secrets in code; use `.env` files locally and Supabase secrets in hosted environments.
+- In local dev, prefer direct UI → agent calls; do not attempt hosted Edge Function → localhost.
+
