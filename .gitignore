@@ -6,3 +6,7 @@ __pycache__/
 venv/
 .venv/
 *.egg-info/
+node_modules/
+*.exe
+*.zip
+*.tar.gz
