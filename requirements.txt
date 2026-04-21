@@ -6,3 +6,4 @@ requests
 langgraph
 fastapi
 uvicorn
+streamlit
